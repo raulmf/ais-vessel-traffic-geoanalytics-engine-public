@@ -1,5 +1,53 @@
 # Vessel traffic in Flensburg with ArcGIS GeoAnalytics Engine
 
+## What is ArcGIS GeoAnalytics Engine?
+
+[ArcGIS GeoAnalytics Engine](https://developers.arcgis.com/geoanalytics/) (GA Engine) is Esri’s spatial analytics library for Apache Spark. Its Spark plugin adds geometry types, spatial SQL functions, and analysis tools to Spark DataFrames. This notebook uses the Python API to work with location and time alongside ordinary table columns.
+
+**Who uses it?** Data engineers can add spatial processing to existing data pipelines. Data scientists and GIS analysts can use the same DataFrames to study movement, find clusters of activity, and measure how long objects stay in one place.
+
+**What does it add?** A row with longitude, latitude, and time tells you where a ship was at one instant. `ST_Point` turns those coordinates into a geographic point. With a time field and a call sign, you can then ask which ships stayed near the same spot for at least 12 hours.
+
+## How it works
+
+### From the data lake to a map
+
+Spark reads partitions of the Parquet dataset from S3. The extract, transform, and load (ETL) workflow creates points and parses timestamps, then branches into three analyses.
+
+```mermaid
+flowchart LR
+    S["S3 data lake<br/>AIS reports in Parquet"] --> P["Spark DataFrame<br/>Points and timestamps"]
+    P --> H["Aggregate Points"]
+    P --> D["Find Dwell Locations"]
+    P --> T["Reconstruct Tracks"]
+    H --> A["Reports per hexagon"]
+    D --> B["Centers of long stops"]
+    T --> C["Daily routes"]
+    classDef engine fill:#eaf3ff,stroke:#2463ad,color:#12345a
+    class H,D,T engine
+```
+
+The notebook plots results from Spark DataFrames. A production pipeline could also write them to an analytics database or publish them as ArcGIS feature layers. The example web maps are separate from the notebook’s output.
+
+### How Spark shares the work
+
+```mermaid
+flowchart TB
+    N["PySpark notebook"] --> D["Spark driver<br/>Plans jobs and schedules tasks"]
+    D <-->|Resource requests| M["Cluster manager<br/>YARN or Kubernetes"]
+    D -->|Tasks| W1["Worker 1 · Executor<br/>Process partitions"]
+    D -->|Tasks| W2["Worker 2 · Executor<br/>Process partitions"]
+    W1 <-->|Redistribute grouped data| W2
+    classDef worker fill:#eaf3ff,stroke:#2463ad,color:#12345a
+    class W1,W2 worker
+```
+
+The [Spark driver](https://spark.apache.org/docs/latest/cluster-overview.html) coordinates the application. The cluster manager allocates resources, and executors on worker nodes run tasks in parallel. Executors can cache reused data in memory when configured to do so.
+
+For example, two workers might read different days of vessel reports. Both can count reports in the same hexagon. Spark combines those partial counts into one total per hexagon. For routes, Spark instead needs to bring observations for the same vessel and time window together and order them by time.
+
+## Case study · Flensburg vessel traffic
+
 [Open the PySpark notebook](geoanalyticsEngine.ipynb)
 
 Where do ships report their positions most often? Which vessels remain near the same location for at least 12 hours? This example uses one month of Automatic Identification System (AIS) data to explore those questions around the port of Flensburg, Germany.
